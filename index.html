@@ -73,6 +73,17 @@ function offlineISBN(v){
  }
  return null;
 }
+async function lookupOpenLibrary(isbn, fetcher=globalThis.fetch){
+ try{
+  const key='ISBN:'+isbn;
+  const params=new URLSearchParams({bibkeys:key,format:'json',jscmd:'data'});
+  const response=await fetcher('https://openlibrary.org/api/books?'+params,{signal:AbortSignal.timeout(8000)});
+  if(!response.ok)return {metadata:null,lookupFailed:true};
+  const item=(await response.json())[key];
+  if(!item?.title)return {metadata:null};
+  return {metadata:{title:item.title,author:(item.authors||[]).map(x=>x.name).join(', '),publisher:(item.publishers||[]).map(x=>x.name).join(', '),cover:(item.cover?.medium||item.cover?.small||'').replace(/^http:/,'https:')}};
+ }catch{return {metadata:null,lookupFailed:true};}
+}
 function offlineBook(b){
  const isbn=b.isbn?offlineISBN(b.isbn):null;
  if(b.isbn&&!isbn)throw Error('유효한 ISBN을 입력하세요.');
@@ -91,7 +102,13 @@ async function offlineApi(path,b){
  await offlineReady;
  const s=offlineState;
  if(path==='state')return structuredClone(s);
- if(path==='lookup'){const isbn=offlineISBN(b.isbn);return {valid:!!isbn,isbn,book:s.books.find(x=>x.isbn===isbn)||null,metadata:null};}
+ if(path==='lookup'){
+  const isbn=offlineISBN(b.isbn);
+  if(!isbn)return {valid:false};
+  const book=s.books.find(x=>x.isbn===isbn)||null;
+  if(book)return {valid:true,isbn,book,metadata:null};
+  return {valid:true,isbn,book:null,...await lookupOpenLibrary(isbn)};
+ }
  let result;
  if(path==='books')result=offlineBook(b);
  else if(path==='profiles'){
@@ -294,10 +311,11 @@ async function lookup(code,fromCamera=false){
  if(result.book){$('bookSelect').value=result.book.id;notice('기존 도서를 찾았습니다.');}
  else{
   $('bookSelect').value='';
+  for(const id of ['title','author','publisher','cover'])$(id).value='';
   if(result.metadata){
    $('title').value=result.metadata.title||'';$('author').value=result.metadata.author||'';$('publisher').value=result.metadata.publisher||'';$('cover').value=result.metadata.cover||'';
    notice('도서 정보를 찾았습니다. 내용을 확인하세요.');
-  } else notice('처음 등록하는 ISBN입니다. 제목과 저자를 입력하세요.');
+  } else notice(result.lookupFailed?'외부 도서 조회에 실패했습니다. 잠시 후 다시 시도하거나 제목을 입력하세요.':'외부 목록에서 찾지 못했습니다. 제목과 저자를 입력하세요.');
  }
 }
 $('lookupForm').onsubmit=action(()=>lookup($('isbnLookup').value));
